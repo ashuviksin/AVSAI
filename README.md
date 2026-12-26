@@ -1,4 +1,4 @@
-# AVSAI — Full-Stack AI Assistant Workspace (ChatGPT & Claude Style)
+# AVSAI — Full-Stack AI Assistant Workspace
 
 > **AVSAI** (Ashutosh Vikram Singh AI) is a full-stack, self-hosted conversational AI workspace inspired by **ChatGPT** and **Claude Artifacts** — featuring real **SSE token streaming**, **multi-provider LLM support** (OpenAI, Anthropic Claude, Google Gemini, Ollama, plus a **zero-key Smart Offline Engine**), **persistent SQLite chat history**, **folders & search**, **per-chat Hybrid RAG document upload**, **pandas CSV analysis**, **live Artifacts side panel**, **branching/forking**, **personas**, **token/cost tracking**, and **Markdown/JSON export**.
 
