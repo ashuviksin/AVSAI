@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AVSAI — AI Assistant Workspace</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand-row">
+        <div class="brand">
+          <div class="brand-logo">A</div>
+          <div>
+            <div class="brand-name">AVSAI</div>
+            <div class="brand-sub">AI Workspace</div>
+          </div>
+        </div>
+        <button class="icon-btn" id="themeToggle" title="Toggle Dark/Light Theme">◐</button>
+      </div>
+
+      <button class="new-chat-btn" id="newChatBtn">+ New Chat</button>
+
+      <div class="search-wrap">
+        <input type="text" id="searchInput" placeholder="Search conversations…" />
+      </div>
+
+      <div class="folder-bar">
+        <select id="folderFilter"><option value="">All Folders</option></select>
+        <button class="icon-btn sm" id="newFolderBtn" title="New Folder">+</button>
+      </div>
+
+      <div class="conv-list" id="convList"></div>
+
+      <div class="sidebar-footer">
+        <div class="stats-mini" id="statsMini">0 chats · 0 tokens · $0.00</div>
+        <div class="footer-actions">
+          <button class="ghost-btn" id="settingsBtn">⚙ Settings</button>
+          <button class="ghost-btn" id="docsModalBtn">📚 Docs</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Chat Column -->
+    <main class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-only" id="menuBtn">☰</button>
+          <select id="personaSelect" class="pill-select" title="Persona"></select>
+          <select id="providerSelect" class="pill-select" title="Provider">
+            <option value="offline">AVSAI Local</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Claude (Anthropic)</option>
+            <option value="gemini">Gemini</option>
+            <option value="ollama">Ollama (Local)</option>
+          </select>
+          <select id="modelSelect" class="pill-select" title="Model"></select>
+        </div>
+        <div class="topbar-right">
+          <label class="toggle-chip" title="Auto-redact emails, phone numbers, and PAN before sending">
+            <input type="checkbox" id="redactPiiToggle" />
+            <span>PII Shield</span>
+          </label>
+          <button class="ghost-btn sm" id="exportMdBtn" title="Export Markdown">↓ MD</button>
+          <button class="ghost-btn sm" id="exportJsonBtn" title="Export JSON">↓ JSON</button>
+          <button class="ghost-btn sm" id="toggleArtifactsBtn">Artifacts (<span id="artifactCount">0</span>)</button>
+        </div>
+      </header>
+
+      <div class="doc-strip hidden" id="docStrip"></div>
+
+      <section class="chat-scroll" id="chatScroll">
+        <div class="welcome" id="welcomeScreen">
+          <div class="welcome-badge">AVSAI v1.0 · ChatGPT &amp; Claude-Style Workspace</div>
+          <h1>What can I help you build today?</h1>
+          <p>Stream answers from OpenAI, Claude, Gemini, Ollama, or use <strong>AVSAI Smart Local</strong> zero-key mode with Hybrid RAG, pandas CSV profiling, and live Artifacts.</p>
+          <div class="starter-grid">
+            <button class="starter-card" data-prompt="Build me an interactive live HTML KPI card dashboard artifact">
+              <strong>Live HTML Artifact</strong>
+              <span>Preview an interactive ops KPI dashboard right in the side panel</span>
+            </button>
+            <button class="starter-card" data-prompt="Write a production-safe SQL CTE and window function query for checkout funnel conversion">
+              <strong>SQL Funnel Query</strong>
+              <span>Read-only CTEs, NULL-safe ratios &amp; rolling 7-day averages</span>
+            </button>
+            <button class="starter-card" data-prompt="Show a Python citation verification pattern for a LangGraph RAG pipeline with eval metrics">
+              <strong>RAG + Eval Blueprint</strong>
+              <span>Guard against unverified citations &amp; hallucinations</span>
+            </button>
+            <button class="starter-card" data-prompt="Explain how you evaluate an LLM workflow for numeric fidelity, schema compliance, and PII leaks">
+              <strong>AI Evaluation Checklist</strong>
+              <span>Rubrics &amp; automated checks for production LLM systems</span>
+            </button>
+          </div>
+        </div>
+        <div class="messages" id="messages"></div>
+      </section>
+
+      <footer class="composer-wrap">
+        <div class="composer">
+          <input type="file" id="fileInput" accept=".txt,.md,.csv,.json,.py,.sql,.log" hidden />
+          <button class="icon-btn" id="uploadBtn" title="Attach document or CSV for RAG / pandas analysis">📎</button>
+          <textarea id="promptInput" rows="1" placeholder="Message AVSAI… (Enter to send, Shift+Enter for new line)"></textarea>
+          <button class="send-btn" id="sendBtn" title="Send">↑</button>
+          <button class="stop-btn hidden" id="stopBtn" title="Stop">■</button>
+        </div>
+        <div class="composer-hint">AVSAI can run offline with Hybrid RAG &amp; CSV profiling or connect your own OpenAI / Claude / Gemini / Ollama API keys in Settings.</div>
+      </footer>
+    </main>
+
+    <!-- Right Artifacts / Canvas Panel (Claude-style) -->
+    <aside class="artifact-panel hidden" id="artifactPanel">
+      <div class="artifact-header">
+        <div>
+          <div class="artifact-title" id="artifactTitle">Artifacts</div>
+          <div class="artifact-meta" id="artifactMeta">No artifact selected</div>
+        </div>
+        <div class="artifact-actions">
+          <button class="ghost-btn sm" id="artPreviewTab">Preview</button>
+          <button class="ghost-btn sm" id="artCodeTab">Code</button>
+          <button class="ghost-btn sm" id="artCopyBtn">Copy</button>
+          <button class="ghost-btn sm" id="artDownloadBtn">↓</button>
+          <button class="icon-btn sm" id="closeArtifactBtn">×</button>
+        </div>
+      </div>
+      <div class="artifact-picker" id="artifactPicker"></div>
+      <div class="artifact-body">
+        <iframe id="artifactPreview" sandbox="allow-scripts" class="hidden"></iframe>
+        <pre id="artifactCode"><code></code></pre>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop hidden" id="settingsModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>AVSAI Provider &amp; API Settings</h3>
+        <button class="icon-btn sm" data-close="settingsModal">×</button>
+      </div>
+      <p class="modal-note">API keys are kept in memory for this server session only and are never saved to SQLite or logged.</p>
+      <div class="form-grid">
+        <label>OpenAI API Key <input type="password" id="keyOpenAI" placeholder="sk-…" /></label>
+        <label>Anthropic (Claude) API Key <input type="password" id="keyAnthropic" placeholder="sk-ant-…" /></label>
+        <label>Google Gemini API Key <input type="password" id="keyGemini" placeholder="AIza…" /></label>
+        <label>Ollama Base URL <input type="text" id="urlOllama" value="http://127.0.0.1:11434" /></label>
+        <label>Temperature (<span id="tempVal">0.4</span>)
+          <input type="range" id="tempSlider" min="0" max="1" step="0.1" value="0.4" />
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="ghost-btn" data-close="settingsModal">Cancel</button>
+        <button class="primary-btn" id="saveSettingsBtn">Save Session Keys</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Knowledge Base Modal -->
+  <div class="modal-backdrop hidden" id="docsModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Uploaded Knowledge Base (Hybrid RAG)</h3>
+        <button class="icon-btn sm" data-close="docsModal">×</button>
+      </div>
+      <p class="modal-note">Files attached to the active chat (or global library) are indexed with Okapi BM25 + Cosine Vector RRF.</p>
+      <div id="docsList" class="docs-list"></div>
+      <div class="modal-footer">
+        <button class="primary-btn" id="modalUploadBtn">+ Upload File</button>
+        <button class="ghost-btn" data-close="docsModal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

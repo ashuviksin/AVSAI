@@ -1,0 +1,15 @@
+services:
+  avsai:
+    build: .
+    ports:
+      - "8787:8787"
+    environment:
+      - AVSAI_HOST=0.0.0.0
+      - AVSAI_PORT=8787
+      - AVSAI_DB_PATH=/app/data/avsai.db
+      - AVSAI_DEFAULT_PROVIDER=offline
+    volumes:
+      - avsai_data:/app/data
+
+volumes:
+  avsai_data:
