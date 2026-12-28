@@ -81,6 +81,18 @@ def make_handler(service: AVSAIService):
             if path == "/api/stats":
                 self._send_json(service.db.get_stats())
                 return
+            if path == "/api/analytics":
+                self._send_json(service.db.get_analytics())
+                return
+            if path == "/api/memories":
+                self._send_json({"memories": service.db.list_memories()})
+                return
+            if path == "/api/prompts":
+                self._send_json({"prompts": service.db.list_prompts()})
+                return
+            if path == "/api/tools":
+                self._send_json({"tools": service.toolbox.list_specs()})
+                return
             if path == "/api/folders":
                 self._send_json({"folders": service.db.list_folders()})
                 return
@@ -159,6 +171,44 @@ def make_handler(service: AVSAIService):
                 self._send_json(service.db.create_folder(name), HTTPStatus.CREATED)
                 return
 
+            if path == "/api/memories":
+                content = str(body.get("content", "")).strip()
+                if not content:
+                    self._send_json({"error": "Memory content required"}, HTTPStatus.BAD_REQUEST)
+                    return
+                mem = service.db.add_memory(
+                    content=content,
+                    category=str(body.get("category", "preference")),
+                    source_conv_id=body.get("source_conv_id"),
+                    pinned=bool(body.get("pinned", False)),
+                )
+                self._send_json(mem, HTTPStatus.CREATED)
+                return
+
+            if path == "/api/prompts":
+                title = str(body.get("title", "")).strip()
+                template = str(body.get("template", "")).strip()
+                if not title or not template:
+                    self._send_json({"error": "title and template are required"}, HTTPStatus.BAD_REQUEST)
+                    return
+                prm = service.db.create_prompt(
+                    title=title,
+                    category=str(body.get("category", "Custom")),
+                    template=template,
+                )
+                self._send_json(prm, HTTPStatus.CREATED)
+                return
+
+            if path == "/api/tools/execute":
+                tool_name = str(body.get("tool", "")).strip()
+                args = body.get("args", {})
+                if not isinstance(args, dict):
+                    self._send_json({"error": "args must be an object"}, HTTPStatus.BAD_REQUEST)
+                    return
+                res = service.toolbox.execute(tool_name, **args)
+                self._send_json(res)
+                return
+
             if path == "/api/documents":
                 filename = str(body.get("filename", "untitled.txt")).strip()
                 content = str(body.get("content", ""))
@@ -206,6 +256,7 @@ def make_handler(service: AVSAIService):
                         persona_id=body.get("persona_id"),
                         temperature=float(body.get("temperature", 0.4)),
                         redact_pii=bool(body.get("redact_pii", False)),
+                        agent_mode=bool(body.get("agent_mode", True)),
                         edit_from_message_id=body.get("edit_from_message_id"),
                     ):
                         frame = f"event: {event}\ndata: {json.dumps(payload)}\n\n".encode("utf-8")
@@ -235,6 +286,12 @@ def make_handler(service: AVSAIService):
         def do_PATCH(self) -> None:  # noqa: N802
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
+            if path.startswith("/api/memories/"):
+                mem_id = path.split("/")[3]
+                body = self._read_json()
+                ok = service.db.toggle_memory_pin(mem_id, bool(body.get("pinned", False)))
+                self._send_json({"ok": ok})
+                return
             if path.startswith("/api/conversations/"):
                 conv_id = path.split("/")[3]
                 body = self._read_json()
@@ -249,6 +306,14 @@ def make_handler(service: AVSAIService):
         def do_DELETE(self) -> None:  # noqa: N802
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
+            if path.startswith("/api/memories/"):
+                ok = service.db.delete_memory(path.split("/")[3])
+                self._send_json({"ok": ok})
+                return
+            if path.startswith("/api/prompts/"):
+                ok = service.db.delete_prompt(path.split("/")[3])
+                self._send_json({"ok": ok})
+                return
             if path.startswith("/api/conversations/"):
                 ok = service.db.delete_conversation(path.split("/")[3])
                 self._send_json({"ok": ok})

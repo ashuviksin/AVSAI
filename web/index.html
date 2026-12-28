@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="obsidian">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AVSAI — AI Assistant Workspace</title>
+  <title>AVSAI — Obsidian Noir AI Workspace</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -15,10 +15,10 @@
           <div class="brand-logo">A</div>
           <div>
             <div class="brand-name">AVSAI</div>
-            <div class="brand-sub">AI Workspace</div>
+            <div class="brand-sub">Obsidian Noir</div>
           </div>
         </div>
-        <button class="icon-btn" id="themeToggle" title="Toggle Dark/Light Theme">◐</button>
+        <button class="icon-btn" id="themeToggle" title="Cycle Theme: Obsidian Noir / Dark / Light">✦</button>
       </div>
 
       <button class="new-chat-btn" id="newChatBtn">+ New Chat</button>
@@ -37,14 +37,73 @@
       <div class="sidebar-footer">
         <div class="stats-mini" id="statsMini">0 chats · 0 tokens · $0.00</div>
         <div class="footer-actions">
-          <button class="ghost-btn" id="settingsBtn">⚙ Settings</button>
-          <button class="ghost-btn" id="docsModalBtn">📚 Docs</button>
+          <button class="ghost-btn" id="memoryModalBtn">◈ Memory</button>
+          <button class="ghost-btn" id="promptsModalBtn">/ Prompts</button>
+          <button class="ghost-btn" id="analyticsModalBtn">▲ Evolution</button>
+          <button class="ghost-btn" id="docsModalBtn">▤ Docs</button>
         </div>
+        <button class="ghost-btn" id="settingsBtn" style="width:100%;">⚙ Provider &amp; Theme Settings</button>
       </div>
     </aside>
 
     <!-- Main Chat Column -->
     <main class="main-area">
+      <!-- Obsidian Noir Ambient Edge Wallpaper (center reading column remains pure solid matte) -->
+      <div class="obsidian-wallpaper" aria-hidden="true">
+        <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="noirRayA" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#D4AF37" stop-opacity="0" />
+              <stop offset="50%" stop-color="#C9A96E" stop-opacity="0.065" />
+              <stop offset="100%" stop-color="#D4AF37" stop-opacity="0" />
+            </linearGradient>
+            <linearGradient id="noirRayB" x1="100%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#E5E5EA" stop-opacity="0" />
+              <stop offset="50%" stop-color="#C9A96E" stop-opacity="0.045" />
+              <stop offset="100%" stop-color="#E5E5EA" stop-opacity="0" />
+            </linearGradient>
+            <radialGradient id="edgeGlow" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#D4AF37" stop-opacity="0.9" />
+              <stop offset="100%" stop-color="#D4AF37" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+
+          <!-- Faint architectural diagonal light rays (outer corners only) -->
+          <g class="noir-rays">
+            <polygon points="-80,0 110,0 440,900 240,900" fill="url(#noirRayA)" />
+            <polygon points="140,-40 210,-40 530,900 465,900" fill="url(#noirRayB)" />
+            <polygon points="1030,0 1180,0 1510,900 1350,900" fill="url(#noirRayA)" />
+            <polygon points="1220,-30 1310,-30 1620,900 1525,900" fill="url(#noirRayB)" />
+            <line x1="0" y1="160" x2="290" y2="0" stroke="rgba(201,169,110,0.08)" stroke-width="0.8" />
+            <line x1="1440" y1="740" x2="1120" y2="900" stroke="rgba(201,169,110,0.08)" stroke-width="0.8" />
+          </g>
+
+          <!-- Fine gold dust particles positioned strictly around outer edges -->
+          <g class="dust-layer dust-slow">
+            <circle cx="58" cy="118" r="1.4" fill="url(#edgeGlow)" opacity="0.6" />
+            <circle cx="112" cy="296" r="1.0" fill="#D4AF37" opacity="0.34" />
+            <circle cx="42" cy="512" r="1.2" fill="#C9A96E" opacity="0.28" />
+            <circle cx="128" cy="708" r="1.5" fill="url(#edgeGlow)" opacity="0.5" />
+            <circle cx="84" cy="836" r="0.9" fill="#E5E5EA" opacity="0.25" />
+            <circle cx="1384" cy="142" r="1.3" fill="url(#edgeGlow)" opacity="0.55" />
+            <circle cx="1312" cy="336" r="1.0" fill="#C9A96E" opacity="0.32" />
+            <circle cx="1396" cy="564" r="1.4" fill="#D4AF37" opacity="0.36" />
+            <circle cx="1330" cy="774" r="1.1" fill="url(#edgeGlow)" opacity="0.48" />
+            <circle cx="1410" cy="842" r="0.9" fill="#E5E5EA" opacity="0.24" />
+          </g>
+
+          <g class="dust-layer dust-drift">
+            <circle cx="164" cy="74" r="1.0" fill="#D4AF37" opacity="0.3" />
+            <circle cx="72" cy="404" r="0.9" fill="#E5E5EA" opacity="0.22" />
+            <circle cx="192" cy="816" r="1.2" fill="#C9A96E" opacity="0.28" />
+            <circle cx="1264" cy="68" r="1.1" fill="#C9A96E" opacity="0.32" />
+            <circle cx="1362" cy="458" r="0.9" fill="#E5E5EA" opacity="0.22" />
+            <circle cx="1248" cy="840" r="1.3" fill="#D4AF37" opacity="0.28" />
+          </g>
+        </svg>
+        <div class="noir-center-scrim"></div>
+      </div>
+
       <header class="topbar">
         <div class="topbar-left">
           <button class="icon-btn mobile-only" id="menuBtn">☰</button>
@@ -59,10 +118,15 @@
           <select id="modelSelect" class="pill-select" title="Model"></select>
         </div>
         <div class="topbar-right">
+          <label class="toggle-chip" title="Enable safe tool calling (AST math, SQL audit, CSV profiler, RAG)">
+            <input type="checkbox" id="agentModeToggle" checked />
+            <span>Agent</span>
+          </label>
           <label class="toggle-chip" title="Auto-redact emails, phone numbers, and PAN before sending">
             <input type="checkbox" id="redactPiiToggle" />
             <span>PII Shield</span>
           </label>
+          <span class="ctx-pill" id="ctxPill" title="Context window utilization">CTX 0%</span>
           <button class="ghost-btn sm" id="exportMdBtn" title="Export Markdown">↓ MD</button>
           <button class="ghost-btn sm" id="exportJsonBtn" title="Export JSON">↓ JSON</button>
           <button class="ghost-btn sm" id="toggleArtifactsBtn">Artifacts (<span id="artifactCount">0</span>)</button>
@@ -73,7 +137,7 @@
 
       <section class="chat-scroll" id="chatScroll">
         <div class="welcome" id="welcomeScreen">
-          <div class="welcome-badge">AVSAI v1.0 · ChatGPT &amp; Claude-Style Workspace</div>
+          <div class="welcome-badge">AVSAI v2.0 · Modular AI Operating System</div>
           <h1>What can I help you build today?</h1>
           <p>Stream answers from OpenAI, Claude, Gemini, Ollama, or use <strong>AVSAI Smart Local</strong> zero-key mode with Hybrid RAG, pandas CSV profiling, and live Artifacts.</p>
           <div class="starter-grid">
@@ -99,6 +163,7 @@
       </section>
 
       <footer class="composer-wrap">
+        <div class="slash-popup hidden" id="slashPopup"></div>
         <div class="composer">
           <input type="file" id="fileInput" accept=".txt,.md,.csv,.json,.py,.sql,.log" hidden />
           <button class="icon-btn" id="uploadBtn" title="Attach document or CSV for RAG / pandas analysis">📎</button>
@@ -146,6 +211,13 @@
         <label>Anthropic (Claude) API Key <input type="password" id="keyAnthropic" placeholder="sk-ant-…" /></label>
         <label>Google Gemini API Key <input type="password" id="keyGemini" placeholder="AIza…" /></label>
         <label>Ollama Base URL <input type="text" id="urlOllama" value="http://127.0.0.1:11434" /></label>
+        <label>Theme
+          <select id="themeSelect" class="pill-select" style="width:100%;border-radius:8px;padding:8px 10px;">
+            <option value="obsidian">Obsidian Noir (Luxury Dark)</option>
+            <option value="dark">Classic Midnight Dark</option>
+            <option value="light">Platinum Light</option>
+          </select>
+        </label>
         <label>Temperature (<span id="tempVal">0.4</span>)
           <input type="range" id="tempSlider" min="0" max="1" step="0.1" value="0.4" />
         </label>
@@ -169,6 +241,70 @@
       <div class="modal-footer">
         <button class="primary-btn" id="modalUploadBtn">+ Upload File</button>
         <button class="ghost-btn" data-close="docsModal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Long-Term Memory Bank Modal (v2) -->
+  <div class="modal-backdrop hidden" id="memoryModal">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <h3>◈ Persistent Memory Bank</h3>
+        <button class="icon-btn sm" data-close="memoryModal">×</button>
+      </div>
+      <p class="modal-note">AVSAI auto-captures explicit facts &amp; preferences (e.g., <em>"Remember I prefer concise Python"</em>) and recalls them via TF-IDF + pinning.</p>
+      <div class="inline-form">
+        <input type="text" id="newMemInput" placeholder="Add a memory or instruction…" />
+        <select id="newMemCat" class="pill-select">
+          <option value="preference">Preference</option>
+          <option value="instruction">Instruction</option>
+          <option value="profile">Profile</option>
+          <option value="working_on">Project</option>
+        </select>
+        <button class="primary-btn" id="addMemBtn">Save</button>
+      </div>
+      <div id="memoryList" class="docs-list"></div>
+      <div class="modal-footer">
+        <button class="ghost-btn" data-close="memoryModal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Prompt Library Modal (v2) -->
+  <div class="modal-backdrop hidden" id="promptsModal">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <h3>/ Versioned Prompt Library</h3>
+        <button class="icon-btn sm" data-close="promptsModal">×</button>
+      </div>
+      <p class="modal-note">Type <code>/</code> in the chat box anytime to insert a template, or save your own SHA-256 versioned prompts below.</p>
+      <div class="form-grid" style="margin-bottom:6px;">
+        <div style="display:grid;grid-template-columns:1.4fr 1fr;gap:8px;">
+          <input type="text" id="newPrmTitle" placeholder="Template title…" />
+          <input type="text" id="newPrmCat" placeholder="Category (e.g., Gen AI)" />
+        </div>
+        <textarea id="newPrmBody" rows="3" placeholder="Prompt template with {{variables}}…"></textarea>
+        <button class="primary-btn" id="addPrmBtn" style="align-self:flex-end;">+ Save Template</button>
+      </div>
+      <div id="promptsList" class="docs-list"></div>
+      <div class="modal-footer">
+        <button class="ghost-btn" data-close="promptsModal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- System Evolution & Quality Analytics Modal (v2) -->
+  <div class="modal-backdrop hidden" id="analyticsModal">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <h3>▲ System Evolution &amp; Quality Analytics</h3>
+        <button class="icon-btn sm" data-close="analyticsModal">×</button>
+      </div>
+      <p class="modal-note">Live SQLite telemetry across automated turn evaluations, Agent Mode tool invocations, and provider latency/costs.</p>
+      <div id="analyticsBody" class="analytics-body"></div>
+      <div class="modal-footer">
+        <button class="ghost-btn" id="refreshAnalyticsBtn">↻ Refresh</button>
+        <button class="ghost-btn" data-close="analyticsModal">Close</button>
       </div>
     </div>
   </div>

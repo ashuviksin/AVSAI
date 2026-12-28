@@ -79,9 +79,55 @@ CREATE TABLE IF NOT EXISTS documents (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS memories (
+    id TEXT PRIMARY KEY,
+    content TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'preference',
+    source_conv_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS prompts (
+    id TEXT PRIMARY KEY,
+    slug TEXT UNIQUE NOT NULL,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL,
+    template TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    sha256 TEXT NOT NULL,
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tool_runs (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+    tool_name TEXT NOT NULL,
+    ok INTEGER NOT NULL,
+    duration_ms REAL NOT NULL DEFAULT 0.0,
+    output_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS evaluations (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+    score REAL NOT NULL,
+    grade TEXT NOT NULL,
+    checks_json TEXT NOT NULL DEFAULT '{}',
+    notes_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_artifacts_conv ON artifacts(conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_docs_conv ON documents(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_eval_msg ON evaluations(message_id);
+CREATE INDEX IF NOT EXISTS idx_tool_msg ON tool_runs(message_id);
 """
 
 
@@ -91,6 +137,25 @@ class AVSAIDatabase:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._conn() as conn:
             conn.executescript(SCHEMA_SQL)
+        self._seed_builtin_prompts()
+
+    def _seed_builtin_prompts(self) -> None:
+        from .prompts import DEFAULT_PROMPT_TEMPLATES, template_hash
+
+        now = utc_now()
+        with self._conn() as conn:
+            for item in DEFAULT_PROMPT_TEMPLATES:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO prompts
+                        (id, slug, title, category, template, version, sha256, is_builtin, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, 1, ?, 1, ?, ?)
+                    """,
+                    (
+                        new_id("prm"), item["slug"], item["title"], item["category"],
+                        item["template"], template_hash(item["template"]), now, now,
+                    ),
+                )
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
@@ -280,11 +345,42 @@ class AVSAIDatabase:
             rows = conn.execute(
                 "SELECT * FROM messages WHERE conversation_id = ? ORDER BY rowid ASC", (conversation_id,)
             ).fetchall()
+            eval_rows = conn.execute(
+                "SELECT message_id, score, grade, checks_json, notes_json FROM evaluations WHERE conversation_id = ?",
+                (conversation_id,),
+            ).fetchall()
+            tool_rows = conn.execute(
+                "SELECT message_id, tool_name, ok, duration_ms, output_json FROM tool_runs WHERE conversation_id = ? ORDER BY rowid ASC",
+                (conversation_id,),
+            ).fetchall()
+
+        eval_map = {
+            r["message_id"]: {
+                "score": r["score"],
+                "grade": r["grade"],
+                "checks": json.loads(r["checks_json"]),
+                "notes": json.loads(r["notes_json"]),
+            }
+            for r in eval_rows
+        }
+        tool_map: dict[str, list[dict[str, Any]]] = {}
+        for r in tool_rows:
+            tool_map.setdefault(r["message_id"], []).append(
+                {
+                    "tool": r["tool_name"],
+                    "ok": bool(r["ok"]),
+                    "duration_ms": r["duration_ms"],
+                    "output": json.loads(r["output_json"]),
+                }
+            )
+
         out: list[dict[str, Any]] = []
         for r in rows:
             item = dict(r)
             item["citations"] = json.loads(item.pop("citations_json", "[]"))
             item["warnings"] = json.loads(item.pop("warnings_json", "[]"))
+            item["quality"] = eval_map.get(item["id"])
+            item["tool_runs"] = tool_map.get(item["id"], [])
             out.append(item)
         return out
 
@@ -380,19 +476,178 @@ class AVSAIDatabase:
             cur = conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
         return cur.rowcount > 0
 
-    # ---- Stats ----
+    # ---- Memories (v2) ----
+    def add_memory(
+        self,
+        content: str,
+        category: str = "preference",
+        source_conv_id: str | None = None,
+        pinned: bool = False,
+    ) -> dict[str, Any]:
+        mid = new_id("mem")
+        now = utc_now()
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO memories (id, content, category, source_conv_id, pinned, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (mid, content.strip(), category, source_conv_id, 1 if pinned else 0, now),
+            )
+        return {
+            "id": mid, "content": content.strip(), "category": category,
+            "source_conv_id": source_conv_id, "pinned": 1 if pinned else 0, "created_at": now,
+        }
+
+    def list_memories(self) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM memories ORDER BY pinned DESC, created_at DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def toggle_memory_pin(self, mem_id: str, pinned: bool) -> bool:
+        with self._conn() as conn:
+            cur = conn.execute("UPDATE memories SET pinned = ? WHERE id = ?", (1 if pinned else 0, mem_id))
+        return cur.rowcount > 0
+
+    def delete_memory(self, mem_id: str) -> bool:
+        with self._conn() as conn:
+            cur = conn.execute("DELETE FROM memories WHERE id = ?", (mem_id,))
+        return cur.rowcount > 0
+
+    # ---- Prompts Library (v2) ----
+    def list_prompts(self) -> list[dict[str, Any]]:
+        from .prompts import extract_variables
+
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM prompts ORDER BY is_builtin DESC, category ASC, title ASC").fetchall()
+        return [{**dict(r), "variables": extract_variables(r["template"])} for r in rows]
+
+    def create_prompt(self, title: str, category: str, template: str, slug: str | None = None) -> dict[str, Any]:
+        from .prompts import extract_variables, template_hash
+
+        pid = new_id("prm")
+        now = utc_now()
+        clean_slug = (slug or "".join(c if c.isalnum() else "_" for c in title.lower()).strip("_"))[:32] or pid
+        with self._conn() as conn:
+            # Ensure unique slug if duplicate title
+            exists = conn.execute("SELECT 1 FROM prompts WHERE slug = ?", (clean_slug,)).fetchone()
+            if exists:
+                clean_slug = f"{clean_slug}_{pid[-4:]}"
+            sha = template_hash(template)
+            conn.execute(
+                """
+                INSERT INTO prompts (id, slug, title, category, template, version, sha256, is_builtin, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?, 0, ?, ?)
+                """,
+                (pid, clean_slug, title.strip(), category.strip() or "Custom", template, sha, now, now),
+            )
+        return {
+            "id": pid, "slug": clean_slug, "title": title.strip(), "category": category.strip() or "Custom",
+            "template": template, "version": 1, "sha256": sha, "is_builtin": 0,
+            "variables": extract_variables(template), "created_at": now, "updated_at": now,
+        }
+
+    def delete_prompt(self, prompt_id: str) -> bool:
+        with self._conn() as conn:
+            cur = conn.execute("DELETE FROM prompts WHERE id = ? AND is_builtin = 0", (prompt_id,))
+        return cur.rowcount > 0
+
+    # ---- Tool Runs & Evaluations (v2) ----
+    def add_tool_run(
+        self,
+        conversation_id: str,
+        message_id: str,
+        tool_name: str,
+        ok: bool,
+        duration_ms: float,
+        output: dict[str, Any],
+    ) -> dict[str, Any]:
+        tid = new_id("tr")
+        now = utc_now()
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO tool_runs (id, conversation_id, message_id, tool_name, ok, duration_ms, output_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (tid, conversation_id, message_id, tool_name, 1 if ok else 0, duration_ms, json.dumps(output), now),
+            )
+        return {"id": tid, "tool": tool_name, "ok": ok, "duration_ms": duration_ms, "output": output}
+
+    def add_evaluation(
+        self,
+        conversation_id: str,
+        message_id: str,
+        score: float,
+        grade: str,
+        checks: dict[str, bool],
+        notes: list[str],
+    ) -> dict[str, Any]:
+        eid = new_id("ev")
+        now = utc_now()
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO evaluations (id, conversation_id, message_id, score, grade, checks_json, notes_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (eid, conversation_id, message_id, score, grade, json.dumps(checks), json.dumps(notes), now),
+            )
+        return {"id": eid, "score": score, "grade": grade, "checks": checks, "notes": notes}
+
+    # ---- Stats & System Evolution Analytics (v2) ----
     def get_stats(self) -> dict[str, Any]:
         with self._conn() as conn:
             convs = conn.execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
             msgs = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
             arts = conn.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0]
             docs = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+            mems = conn.execute("SELECT COUNT(*) FROM memories").fetchone()[0]
+            prms = conn.execute("SELECT COUNT(*) FROM prompts").fetchone()[0]
+            tools = conn.execute("SELECT COUNT(*) FROM tool_runs").fetchone()[0]
             toks = conn.execute("SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM messages").fetchone()[0]
             cost = conn.execute("SELECT COALESCE(SUM(cost_usd), 0.0) FROM messages").fetchone()[0]
             pos = conn.execute("SELECT COUNT(*) FROM messages WHERE feedback = 1").fetchone()[0]
             neg = conn.execute("SELECT COUNT(*) FROM messages WHERE feedback = -1").fetchone()[0]
+            avg_q = conn.execute("SELECT COALESCE(AVG(score), 0.0) FROM evaluations").fetchone()[0]
         return {
             "conversations": convs, "messages": msgs, "artifacts": arts, "documents": docs,
+            "memories": mems, "prompts": prms, "tool_runs": tools,
             "total_tokens": int(toks), "total_cost_usd": round(float(cost), 6),
             "feedback_up": pos, "feedback_down": neg,
+            "avg_quality_score": round(float(avg_q), 3),
+        }
+
+    def get_analytics(self) -> dict[str, Any]:
+        with self._conn() as conn:
+            by_tool = conn.execute(
+                "SELECT tool_name, COUNT(*) AS runs, SUM(ok) AS ok_count, ROUND(AVG(duration_ms), 2) AS avg_ms "
+                "FROM tool_runs GROUP BY tool_name ORDER BY runs DESC"
+            ).fetchall()
+            by_provider = conn.execute(
+                "SELECT COALESCE(provider, 'offline') AS provider, COUNT(*) AS replies, "
+                "ROUND(AVG(latency_ms), 1) AS avg_latency_ms, SUM(input_tokens + output_tokens) AS tokens, "
+                "ROUND(SUM(cost_usd), 6) AS cost_usd "
+                "FROM messages WHERE role = 'assistant' GROUP BY provider ORDER BY replies DESC"
+            ).fetchall()
+            by_grade = conn.execute(
+                "SELECT grade, COUNT(*) AS count FROM evaluations GROUP BY grade ORDER BY grade ASC"
+            ).fetchall()
+            recent_evals = conn.execute(
+                "SELECT e.grade, e.score, e.notes_json, e.created_at, m.model "
+                "FROM evaluations e LEFT JOIN messages m ON m.id = e.message_id "
+                "ORDER BY e.rowid DESC LIMIT 10"
+            ).fetchall()
+        return {
+            "stats": self.get_stats(),
+            "tool_breakdown": [dict(r) for r in by_tool],
+            "provider_breakdown": [dict(r) for r in by_provider],
+            "quality_grades": {r["grade"]: r["count"] for r in by_grade},
+            "recent_evaluations": [
+                {
+                    "grade": r["grade"],
+                    "score": r["score"],
+                    "notes": json.loads(r["notes_json"]),
+                    "model": r["model"],
+                    "created_at": r["created_at"],
+                }
+                for r in recent_evals
+            ],
         }

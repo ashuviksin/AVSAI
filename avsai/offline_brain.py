@@ -13,8 +13,39 @@ def generate_offline_reply(
     rag_hits: list[dict[str, Any]],
     documents: list[dict[str, Any]],
     history: list[dict[str, str]],
+    memories: list[dict[str, Any]] | None = None,
+    tool_runs: list[dict[str, Any]] | None = None,
 ) -> str:
     q = user_query.lower().strip()
+    tool_runs = tool_runs or []
+    memories = memories or []
+
+    # 0. Surface real Agent-Mode tool results first (AST math & SQL safety audit)
+    math_run = next((t for t in tool_runs if t.get("tool") == "safe_math_eval" and t.get("ok")), None)
+    if math_run:
+        out = math_run["output"]
+        return (
+            f"### Safe AST Calculation\n\n"
+            f"- **Expression:** `{out['expression']}`\n"
+            f"- **Result:** **`{out['result']}`**\n"
+            f"- **Latency:** `{math_run['duration_ms']} ms` *(executed via Python AST — zero `eval()` risk)*"
+        )
+
+    sql_audit = next((t for t in tool_runs if t.get("tool") == "sql_safety_audit"), None)
+    if sql_audit:
+        out = sql_audit.get("output", {})
+        if out.get("valid"):
+            return (
+                f"### SQL Safety Audit: **PASSED ✅**\n\n"
+                f"Your query is read-only and row-bounded:\n\n```sql\n{out['sanitized_sql']}\n```\n\n"
+                f"*Verified with `sql_safety_audit` in `{sql_audit['duration_ms']} ms`.*"
+            )
+        errs = "\n".join(f"- {e}" for e in out.get("errors", []))
+        return (
+            f"### SQL Safety Audit: **BLOCKED ⛔**\n\n"
+            f"Violations detected:\n{errs}\n\n"
+            f"*Rewrite as a single `SELECT` or `WITH ... SELECT` statement without comments or DDL/DML.*"
+        )
 
     # 1. If the user asks about an uploaded CSV, run real pandas profiling!
     csv_docs = [d for d in documents if d["file_type"] == "csv"]
@@ -142,12 +173,19 @@ def generate_offline_reply(
 
     # 6. General helpful welcome / fallback response
     turns = len([m for m in history if m["role"] == "user"])
+    mem_note = ""
+    if memories:
+        mem_note = "\n\n**Active Memories Applied:**\n" + "\n".join(
+            f"- *({m['category']})* {m['content']}" for m in memories[:3]
+        )
     return (
-        f"I'm **AVSAI** running in **Smart Local Mode** *(persona: `{persona_id}`, turn {turns + 1} — zero API key used)*.\n\n"
+        f"I'm **AVSAI v2.0** running in **Smart Local Mode** *(persona: `{persona_id}`, turn {turns + 1} — zero API key used)*.\n\n"
         "Here is what works **instantly offline** right now:\n"
-        "- **Upload docs (`.md`, `.txt`, `.json`, `.py`, `.sql`)** via the 📎 clip icon and ask questions — I retrieve exact citations via **Hybrid BM25 + Vector RRF**.\n"
-        "- **Upload a `.csv`** and ask *\"profile my CSV\"* — I run real **pandas** descriptive statistics.\n"
-        "- Ask for a **SQL funnel query**, **RAG / LangGraph Python blueprint**, or a **live HTML KPI card** to open the **Artifacts side panel**.\n"
-        "- Or open **Settings** to connect **OpenAI**, **Anthropic Claude**, **Google Gemini**, or **Ollama** for full frontier-model chat!\n\n"
+        "- **Persistent Memory:** Say *\"Remember I prefer concise Python\"* — I extract, save, and recall it automatically.\n"
+        "- **Agent Mode Tools:** Ask *\"Compute 1450 * 0.14 + 25\"* (AST math) or *\"Audit SQL: SELECT * FROM orders; DROP TABLE orders;\"*.\n"
+        "- **Hybrid RAG & CSVs:** Attach `.md`, `.txt`, `.json`, `.py`, `.sql`, or `.csv` files for citation lookup and **pandas** profiling.\n"
+        "- **Slash Prompts:** Type `/` in the composer to open versioned templates.\n"
+        "- **Live Artifacts:** Ask for an **HTML KPI card**, **SQL funnel query**, or **RAG Python blueprint**.\n"
+        f"{mem_note}\n\n"
         f"> *Your prompt received:* \"{user_query}\""
     )

@@ -1,4 +1,4 @@
-"""Core AVSAI orchestration service: RAG grounding, guardrails, streaming, artifacts & export."""
+"""Core AVSAI v2.0 orchestration service: Memory, Tools, Context Budget, RAG, Guardrails, Quality & SSE."""
 
 from __future__ import annotations
 
@@ -7,18 +7,24 @@ import time
 from typing import Any, Iterator
 
 from .config import MODEL_CATALOG, PERSONAS, Settings, estimate_cost, estimate_tokens
+from .context import assemble_context
 from .data_tools import extract_artifacts
 from .db import AVSAIDatabase
+from .evaluator import evaluate_response
 from .guardrails import scan_and_redact
+from .memory import MemoryManager
 from .offline_brain import generate_offline_reply
 from .providers import ProviderError, call_provider
 from .rag import HybridRAGIndex, chunk_document
+from .tools import AVSAIToolbox
 
 
 class AVSAIService:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.db = AVSAIDatabase(settings.db_path)
+        self.memory = MemoryManager(self.db)
+        self.toolbox = AVSAIToolbox()
 
     def _build_rag_index(self, conv_id: str) -> tuple[HybridRAGIndex, list[dict[str, Any]]]:
         docs = self.db.list_documents(conversation_id=conv_id, include_content=True)
@@ -40,9 +46,10 @@ class AVSAIService:
         persona_id: str | None = None,
         temperature: float = 0.4,
         redact_pii: bool = False,
+        agent_mode: bool = True,
         edit_from_message_id: str | None = None,
     ) -> Iterator[tuple[str, dict[str, Any]]]:
-        """Yields (event_name, json_payload) tuples suitable for Server-Sent Events."""
+        """Yields (event_name, payload) tuples for Server-Sent Events streaming."""
         start = time.perf_counter()
 
         # Resolve or create conversation
@@ -73,10 +80,10 @@ class AVSAIService:
             persona_id=use_persona,
         )
 
-        # Support editing & regenerating from an earlier turn
         if edit_from_message_id:
             self.db.delete_messages_from(conversation_id, edit_from_message_id)
 
+        # Guardrails
         sanitized_input, warnings = scan_and_redact(user_message, redact_pii=redact_pii)
         history_before = self.db.list_messages(conversation_id)
         if not history_before:
@@ -89,7 +96,11 @@ class AVSAIService:
             warnings=warnings,
         )
 
-        # Retrieve RAG citations from uploaded docs
+        # M1: Auto-capture explicit user memories & recall relevant ones
+        new_memories = self.memory.auto_capture(sanitized_input, conversation_id=conversation_id)
+        recalled_memories = self.memory.recall(sanitized_input, top_k=5)
+
+        # Hybrid RAG retrieval
         rag_index, docs = self._build_rag_index(conversation_id)
         rag_hits = rag_index.search(sanitized_input, top_k=4)
         citations = [
@@ -104,6 +115,23 @@ class AVSAIService:
             for h in rag_hits
         ]
 
+        # M2: Agent Mode safe tool calling
+        tool_runs: list[dict[str, Any]] = []
+        if agent_mode:
+            tool_runs = self.toolbox.plan_and_run(sanitized_input, rag_index, docs)
+
+        # M3: Context Window Budgeting & Extractive Compression
+        persona_prompt = PERSONAS.get(use_persona, PERSONAS["general"])["system_prompt"]
+        ctx = assemble_context(
+            model=use_model,
+            persona_prompt=persona_prompt,
+            custom_system_prompt=conv.get("custom_system_prompt", ""),
+            memories=recalled_memories,
+            rag_hits=rag_hits,
+            history=history_before,
+            current_user_msg=user_msg_row,
+        )
+
         yield (
             "meta",
             {
@@ -113,38 +141,48 @@ class AVSAIService:
                 "model": use_model,
                 "warnings": warnings,
                 "citations": citations,
+                "memories_saved": new_memories,
+                "memories_used": recalled_memories,
+                "context_budget": ctx["budget"],
+                "summary_applied": ctx["summary_applied"],
             },
         )
 
-        persona_prompt = PERSONAS.get(use_persona, PERSONAS["general"])["system_prompt"]
-        custom_prompt = conv.get("custom_system_prompt", "").strip()
-        system_prompt = f"{persona_prompt}\n\n{custom_prompt}".strip() if custom_prompt else persona_prompt
+        for tr in tool_runs:
+            yield ("tool", tr)
 
-        if rag_hits:
-            ctx = "\n\n".join(
-                f"[{h['chunk_id']} | {h['filename']} | {h['lines']}]\n{h['text']}" for h in rag_hits
-            )
-            system_prompt += f"\n\nGrounded Document Context (cite exact chunk_id when used):\n{ctx}"
-
-        llm_messages = [
-            {"role": m["role"], "content": m["content"]}
-            for m in [*history_before[-12:], user_msg_row]
-        ]
-
-        # Call live provider or Smart Offline Engine (with clean fallback on error)
+        # Generate answer via live provider or upgraded Smart Offline Engine
         if use_prov == "offline":
-            reply_text = generate_offline_reply(sanitized_input, use_persona, rag_hits, docs, history_before)
+            reply_text = generate_offline_reply(
+                sanitized_input,
+                use_persona,
+                rag_hits,
+                docs,
+                history_before,
+                memories=recalled_memories,
+                tool_runs=tool_runs,
+            )
         else:
             try:
-                reply_text = call_provider(self.settings, use_prov, use_model, system_prompt, llm_messages, temperature)
+                reply_text = call_provider(
+                    self.settings, use_prov, use_model, ctx["system_prompt"], ctx["messages"], temperature
+                )
             except ProviderError as exc:
                 warnings.append(f"Provider fallback ({use_prov}): {exc}")
                 reply_text = (
                     f"> **Note:** Could not reach `{use_prov}` ({exc}). Falling back to **AVSAI Smart Local**.\n\n"
-                    + generate_offline_reply(sanitized_input, use_persona, rag_hits, docs, history_before)
+                    + generate_offline_reply(
+                        sanitized_input,
+                        use_persona,
+                        rag_hits,
+                        docs,
+                        history_before,
+                        memories=recalled_memories,
+                        tool_runs=tool_runs,
+                    )
                 )
 
-        # Simulate smooth word-chunk streaming over SSE
+        # Stream words smoothly over SSE
         words = reply_text.split(" ")
         chunk_size = 3
         for idx in range(0, len(words), chunk_size):
@@ -154,7 +192,7 @@ class AVSAIService:
             yield ("token", {"delta": piece})
 
         elapsed_ms = round((time.perf_counter() - start) * 1000, 1)
-        in_tokens = estimate_tokens(system_prompt + " ".join(m["content"] for m in llm_messages))
+        in_tokens = ctx["budget"]["total_input_tokens"]
         out_tokens = estimate_tokens(reply_text)
         cost = estimate_cost(use_prov, use_model, in_tokens, out_tokens)
 
@@ -172,7 +210,41 @@ class AVSAIService:
             cost_usd=cost,
         )
 
-        # Auto-extract live Artifacts (HTML, SVG, SQL, Python, JSON, Mermaid)
+        # Persist tool runs linked to assistant message
+        saved_tools = []
+        for tr in tool_runs:
+            saved_tools.append(
+                self.db.add_tool_run(
+                    conversation_id=conversation_id,
+                    message_id=assistant_msg["id"],
+                    tool_name=tr["tool"],
+                    ok=bool(tr.get("ok")),
+                    duration_ms=float(tr.get("duration_ms", 0.0)),
+                    output=tr.get("output", {"error": tr.get("error", "")}),
+                )
+            )
+        assistant_msg["tool_runs"] = saved_tools
+
+        # M5: Automated Quality Evaluation Gate
+        quality_raw = evaluate_response(
+            answer=reply_text,
+            citations=citations,
+            rag_hits=rag_hits,
+            tool_runs=tool_runs,
+            latency_ms=elapsed_ms,
+        )
+        saved_quality = self.db.add_evaluation(
+            conversation_id=conversation_id,
+            message_id=assistant_msg["id"],
+            score=quality_raw["score"],
+            grade=quality_raw["grade"],
+            checks=quality_raw["checks"],
+            notes=quality_raw["notes"],
+        )
+        assistant_msg["quality"] = saved_quality
+        yield ("quality", saved_quality)
+
+        # Auto-extract Artifacts (HTML, SVG, SQL, Python, JSON, Mermaid)
         created_artifacts = []
         for art in extract_artifacts(reply_text):
             saved = self.db.add_artifact(
@@ -192,6 +264,7 @@ class AVSAIService:
                 "conversation": self.db.get_conversation(conversation_id),
                 "message": assistant_msg,
                 "artifacts": created_artifacts,
+                "context_budget": ctx["budget"],
                 "stats": self.db.get_stats(),
             },
         )
@@ -203,7 +276,13 @@ class AVSAIService:
         safe_title = "".join(c if c.isalnum() or c in "-_" else "_" for c in conv["title"])[:40] or conv_id
         if fmt == "json":
             return (json.dumps(conv, indent=2), "application/json; charset=utf-8", f"{safe_title}.json")
-        lines = [f"# {conv['title']}", "", f"- **Persona:** `{conv['persona_id']}`", f"- **Model:** `{conv['provider']} / {conv['model']}`", ""]
+        lines = [
+            f"# {conv['title']}",
+            "",
+            f"- **Persona:** `{conv['persona_id']}`",
+            f"- **Model:** `{conv['provider']} / {conv['model']}`",
+            "",
+        ]
         for m in conv["messages"]:
             role = "You" if m["role"] == "user" else "AVSAI"
             lines.extend([f"## {role}", "", m["content"], ""])

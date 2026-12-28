@@ -1,6 +1,17 @@
-# AVSAI — Full-Stack AI Assistant Workspace
+# AVSAI v2.0 — Modular AI Operating System & Assistant Workspace
 
-> **AVSAI** (Ashutosh Vikram Singh AI) is a full-stack, self-hosted conversational AI workspace inspired by **ChatGPT** and **Claude Artifacts** — featuring real **SSE token streaming**, **multi-provider LLM support** (OpenAI, Anthropic Claude, Google Gemini, Ollama, plus a **zero-key Smart Offline Engine**), **persistent SQLite chat history**, **folders & search**, **per-chat Hybrid RAG document upload**, **pandas CSV analysis**, **live Artifacts side panel**, **branching/forking**, **personas**, **token/cost tracking**, and **Markdown/JSON export**.
+> **AVSAI v2.0** (Ashutosh Vikram Singh AI) evolves from a ChatGPT/Claude-style chat app into a **full modular AI operating system** — featuring the ultra-luxury **Obsidian Noir** theme, **Persistent Long-Term Memory** (`avsai/memory.py`), **Agent Mode Safe Tool Calling** (`avsai/tools.py`), **Context Window Budgeting & Compression** (`avsai/context.py`), **Versioned `/` Slash Prompt Library** (`avsai/prompts.py`), **Automated Response Quality Scoring** (`avsai/evaluator.py`), **System Evolution Analytics**, real **SSE token streaming**, **Hybrid RAG uploads**, **pandas CSV profiling**, **live Artifacts**, and **multi-provider LLMs** (OpenAI, Anthropic Claude, Google Gemini, Ollama + zero-key local mode).
+
+## What Evolved in v2.0
+
+| Module | File | Capabilities |
+|---|---|---|
+| **M1 · Persistent Long-Term Memory** | `avsai/memory.py` | Auto-captures explicit facts/preferences (`"Remember I prefer…"`, `"My city is…"`), dedupes in SQLite, pins instructions, recalls via TF-IDF cosine |
+| **M2 · Safe Tool Calling (Agent Mode)** | `avsai/tools.py` | `safe_math_eval` (Python AST, zero `eval()`), `sql_safety_audit` (read-only/DML/comment firewall), `csv_profiler` (pandas), `hybrid_rag_search` — live `event: tool` SSE pills |
+| **M3 · Context Window Manager** | `avsai/context.py` | Model-aware token budgets (`CTX %` live pill), layered system prompt assembly, extractive summarization of older turns on long threads |
+| **M4 · Versioned Prompt Library** | `avsai/prompts.py` | 5 built-in + custom SQLite templates with `{{variable}}` extraction, SHA-256 hashes, and instant **`/` slash-command** autocomplete |
+| **M5 · Quality Evaluator & Analytics** | `avsai/evaluator.py` | Automatic per-turn scoring (`pii_clean`, `citations_present`, `numeric_grounded`, `substantial`, `latency_sla`, `tools_ok`) → `Q:A..D` badge + **▲ Evolution** modal |
+| **M6 · Obsidian Noir Theme** | `web/` | Deep matte obsidian `#0A0A0C`, smoked charcoal `#121216`, champagne gold `#D4AF37`/`#C9A96E`, platinum `#E5E5EA`, muted non-neon syntax highlighting, outer-edge SVG light rays & gold dust |
 
 ## Architecture
 

@@ -31,12 +31,35 @@
       .replace(/'/g, "&#39;");
   }
 
+  // Refined muted syntax highlighter (operates strictly on already-HTML-escaped text — zero XSS risk, zero harsh neon)
+  function highlightCode(escapedCode) {
+    const stash = [];
+    const hold = (cls, match) => {
+      const id = stash.length;
+      stash.push(`<span class="${cls}">${match}</span>`);
+      return `\u0001HL${id}\u0002`;
+    };
+    let out = escapedCode
+      // Comments (Python #, SQL --, JS //)
+      .replace(/(^|\n)([ \t]*(?:#|\/\/|--).*?)(?=\n|$)/g, (_, p, c) => `${p}${hold("tok-com", c)}`)
+      // Strings (double & single — matched after escapeHtml entities)
+      .replace(/(&quot;(?:\\.|(?!&quot;).)*?&quot;|&#39;(?:\\.|(?!&#39;).)*?&#39;)/g, (s) => hold("tok-str", s))
+      // Decorators & SQL/Python types
+      .replace(/(@[a-zA-Z_][a-zA-Z0-9_]*|\b(?:int|str|float|bool|list|dict|set|tuple|None|True|False|NULL|VARCHAR|DECIMAL|INT|DATE|TEXT|JSON)\b)/g, (t) => hold("tok-type", t))
+      // Keywords (Python, SQL, JS)
+      .replace(/\b(def|class|return|import|from|if|elif|else|for|while|try|except|finally|with|as|async|await|const|let|var|function|SELECT|FROM|WHERE|JOIN|LEFT|RIGHT|ON|GROUP|BY|ORDER|DESC|ASC|LIMIT|WITH|ROUND|SUM|AVG|COUNT|OVER|PARTITION|ROWS|BETWEEN|PRECEDING|AND|OR|NOT|NULLIF|CASE|WHEN|THEN|END|CREATE|TABLE)\b/g, (k) => hold("tok-kw", k))
+      // Numbers
+      .replace(/\b\d+(?:\.\d+)?\b/g, (n) => hold("tok-num", n));
+    return out.replace(/\u0001HL(\d+)\u0002/g, (_, idx) => stash[Number(idx)]);
+  }
+
   // XSS-safe Markdown renderer (supports headings, fenced code, inline code, tables, lists, blockquotes, bold/italic)
   function renderMarkdown(md) {
     const codeBlocks = [];
     let safe = escapeHtml(md).replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
       const idx = codeBlocks.length;
-      codeBlocks.push(`<pre><code class="lang-${lang}">${code}</code></pre>`);
+      const body = lang.toLowerCase() === "html" || lang.toLowerCase() === "svg" ? code : highlightCode(code);
+      codeBlocks.push(`<pre><code class="lang-${lang}">${body}</code></pre>`);
       return `@@CODEBLOCK_${idx}@@`;
     });
 
@@ -178,11 +201,21 @@
     $("welcomeScreen").classList.toggle("hidden", state.messages.length > 0);
     wrap.innerHTML = state.messages.map((m, idx) => {
       const warnHtml = (m.warnings || []).map((w) => `<div class="warn-banner">⚠️ ${escapeHtml(w)}</div>`).join("");
+      const memSavedHtml = (m.memories_saved || []).length
+        ? `<div class="mem-banner">◈ Saved to Memory: ${m.memories_saved.map((x) => escapeHtml(x.content)).join(" · ")}</div>`
+        : "";
+      const toolHtml = m.role === "assistant" && (m.tool_runs || []).length
+        ? `<div class="tool-strip">${m.tool_runs.map((t) => `<span class="tool-chip ${t.ok ? "" : "fail"}">⚙ <strong>${escapeHtml(t.tool)}</strong> ${t.duration_ms || 0}ms ${t.ok ? "✓" : "✗"}</span>`).join("")}</div>`
+        : "";
       const citHtml = m.role === "assistant" && (m.citations || []).length
         ? `<div class="citations-bar">${m.citations.map((c) => `<span class="cit-chip" title="${escapeHtml(c.snippet || "")}">[${escapeHtml(c.filename)} · ${escapeHtml(c.lines)}]</span>`).join("")}</div>`
         : "";
+      const qualityHtml = m.role === "assistant" && m.quality
+        ? `<span class="quality-chip grade-${escapeHtml(m.quality.grade)}" title="${escapeHtml((m.quality.notes || []).join(" | ") || "All quality checks passed")}">Q:${escapeHtml(m.quality.grade)} ${Math.round(m.quality.score * 100)}%</span>`
+        : "";
       const metaHtml = m.role === "assistant"
         ? `<div class="msg-meta">
+             ${qualityHtml}
              <span>${escapeHtml(m.model || "")} · ${(m.input_tokens || 0) + (m.output_tokens || 0)} tok · ${m.latency_ms || 0} ms · $${(m.cost_usd || 0).toFixed(5)}</span>
              <button data-fb="1" data-mid="${m.id}" class="${m.feedback === 1 ? "active-fb" : ""}">👍</button>
              <button data-fb="-1" data-mid="${m.id}" class="${m.feedback === -1 ? "active-fb" : ""}">👎</button>
@@ -194,6 +227,8 @@
       return `
         <div class="msg ${m.role}">
           ${warnHtml}
+          ${memSavedHtml}
+          ${toolHtml}
           <div class="msg-bubble">${m.role === "assistant" ? renderMarkdown(m.content) : escapeHtml(m.content).replace(/\n/g, "<br/>")}</div>
           ${citHtml}
           ${metaHtml}
@@ -267,7 +302,9 @@
     state.activeArtifact = art;
     $("artifactTitle").textContent = art.title;
     $("artifactMeta").textContent = `${art.kind.toUpperCase()} · ${art.language}`;
-    $("artifactCode").querySelector("code").textContent = art.content;
+    const codeEl = $("artifactCode").querySelector("code");
+    const rawArtEsc = escapeHtml(art.content);
+    codeEl.innerHTML = ["html", "svg"].includes(art.language) ? rawArtEsc : highlightCode(rawArtEsc);
     const canPreview = ["html", "svg"].includes(art.kind);
     if (canPreview && state.artifactView === "preview") {
       $("artifactPreview").srcdoc = art.kind === "svg"
@@ -351,12 +388,12 @@
     $("sendBtn").classList.add("hidden");
     $("stopBtn").classList.remove("hidden");
 
-    const draftAssistant = { id: null, role: "assistant", content: "", citations: [], warnings: [], provider: $("providerSelect").value, model: $("modelSelect").value };
+    const draftAssistant = { id: null, role: "assistant", content: "", citations: [], warnings: [], tool_runs: [], quality: null, provider: $("providerSelect").value, model: $("modelSelect").value };
     if (editFromMessageId) {
       const idx = state.messages.findIndex((m) => m.id === editFromMessageId);
       if (idx >= 0) state.messages = state.messages.slice(0, idx);
     }
-    state.messages.push({ id: null, role: "user", content: trimmed, warnings: [] });
+    state.messages.push({ id: null, role: "user", content: trimmed, warnings: [], memories_saved: [] });
     state.messages.push(draftAssistant);
     renderMessages();
 
@@ -374,6 +411,7 @@
           persona_id: $("personaSelect").value,
           temperature: Number($("tempSlider").value),
           redact_pii: $("redactPiiToggle").checked,
+          agent_mode: $("agentModeToggle") ? $("agentModeToggle").checked : true,
           edit_from_message_id: editFromMessageId,
         }),
       });
@@ -398,9 +436,22 @@
           if (ev === "meta") {
             state.currentConvId = data.conversation_id;
             const userIdx = state.messages.length - 2;
-            state.messages[userIdx] = data.user_message;
+            state.messages[userIdx] = { ...data.user_message, memories_saved: data.memories_saved || [] };
             draftAssistant.warnings = data.warnings || [];
             draftAssistant.citations = data.citations || [];
+            if (data.context_budget && $("ctxPill")) {
+              $("ctxPill").textContent = `CTX ${data.context_budget.utilization_pct}%`;
+              $("ctxPill").title = `${data.context_budget.total_input_tokens} / ${data.context_budget.model_window} tokens`;
+            }
+            if ((data.memories_saved || []).length) {
+              showToast(`◈ Saved ${data.memories_saved.length} memory item(s)`);
+            }
+          } else if (ev === "tool") {
+            draftAssistant.tool_runs.push(data);
+            renderMessages();
+          } else if (ev === "quality") {
+            draftAssistant.quality = data;
+            renderMessages();
           } else if (ev === "token") {
             draftAssistant.content += data.delta;
             renderMessages();
@@ -451,14 +502,35 @@
     await refreshSidebar();
     await refreshDocs();
 
-    // Events
+    // Theme manager: Obsidian Noir (default) -> Classic Dark -> Platinum Light
+    const themeMeta = {
+      obsidian: { label: "Obsidian Noir", icon: "✦" },
+      dark: { label: "Classic Dark", icon: "◐" },
+      light: { label: "Platinum Light", icon: "○" },
+    };
+    const themeOrder = ["obsidian", "dark", "light"];
+    function applyTheme(theme) {
+      const valid = themeMeta[theme] ? theme : "obsidian";
+      document.documentElement.dataset.theme = valid;
+      localStorage.setItem("avsai_theme", valid);
+      $("themeToggle").textContent = themeMeta[valid].icon;
+      const sub = document.querySelector(".brand-sub");
+      if (sub) sub.textContent = themeMeta[valid].label;
+      if ($("themeSelect")) $("themeSelect").value = valid;
+    }
+    applyTheme(localStorage.getItem("avsai_theme") || "obsidian");
     $("themeToggle").addEventListener("click", () => {
-      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-      document.documentElement.dataset.theme = next;
-      localStorage.setItem("avsai_theme", next);
+      const cur = document.documentElement.dataset.theme || "obsidian";
+      const next = themeOrder[(themeOrder.indexOf(cur) + 1) % themeOrder.length];
+      applyTheme(next);
+      showToast(`Theme: ${themeMeta[next].label}`);
     });
-    const savedTheme = localStorage.getItem("avsai_theme");
-    if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+    if ($("themeSelect")) {
+      $("themeSelect").addEventListener("change", (e) => {
+        applyTheme(e.target.value);
+        showToast(`Theme: ${themeMeta[e.target.value].label}`);
+      });
+    }
 
     $("providerSelect").addEventListener("change", populateModels);
     $("newChatBtn").addEventListener("click", resetToWelcome);
@@ -532,6 +604,135 @@
     document.querySelectorAll("[data-close]").forEach((b) => {
       b.addEventListener("click", () => $(b.dataset.close).classList.add("hidden"));
     });
+    // ---- AVSAI v2.0 Modules: Memory, Slash Prompts, Analytics ----
+    let cachedPrompts = [];
+    async function refreshMemories() {
+      const data = await api("/api/memories");
+      $("memoryList").innerHTML = data.memories.length
+        ? data.memories.map((m) => `
+            <div class="doc-row">
+              <span><span class="cat-tag">${escapeHtml(m.category)}</span> ${escapeHtml(m.content)}</span>
+              <span style="display:flex;gap:4px;">
+                <button class="ghost-btn sm" data-mpin="${m.id}" data-val="${m.pinned ? 0 : 1}">${m.pinned ? "📌" : "Pin"}</button>
+                <button class="ghost-btn sm" data-mdel-mem="${m.id}">×</button>
+              </span>
+            </div>`).join("")
+        : `<div style="font-size:12.5px;color:var(--muted);">No saved memories yet. Say "Remember I prefer concise Python" in chat or add one above.</div>`;
+      $("memoryList").querySelectorAll("[data-mpin]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          await api(`/api/memories/${b.dataset.mpin}`, { method: "PATCH", body: JSON.stringify({ pinned: Number(b.dataset.val) }) });
+          await refreshMemories();
+        });
+      });
+      $("memoryList").querySelectorAll("[data-mdel-mem]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          await api(`/api/memories/${b.dataset.mdelMem}`, { method: "DELETE" });
+          await refreshMemories();
+        });
+      });
+    }
+
+    async function refreshPrompts() {
+      const data = await api("/api/prompts");
+      cachedPrompts = data.prompts || [];
+      $("promptsList").innerHTML = cachedPrompts.map((p) => `
+        <div class="doc-row" style="flex-direction:column;align-items:stretch;gap:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span><strong>/${escapeHtml(p.slug)}</strong> · ${escapeHtml(p.title)} <span class="cat-tag">${escapeHtml(p.category)}</span></span>
+            <span style="display:flex;gap:5px;">
+              <button class="ghost-btn sm" data-use-prm="${p.slug}">Use</button>
+              ${p.is_builtin ? "" : `<button class="ghost-btn sm" data-del-prm="${p.id}">×</button>`}
+            </span>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted);">${escapeHtml(p.template)}</div>
+        </div>`).join("");
+      $("promptsList").querySelectorAll("[data-use-prm]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const prm = cachedPrompts.find((x) => x.slug === b.dataset.usePrm);
+          if (prm) {
+            $("promptInput").value = prm.template;
+            $("promptsModal").classList.add("hidden");
+            $("promptInput").focus();
+          }
+        });
+      });
+      $("promptsList").querySelectorAll("[data-del-prm]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          await api(`/api/prompts/${b.dataset.delPrm}`, { method: "DELETE" });
+          await refreshPrompts();
+        });
+      });
+    }
+
+    async function refreshAnalytics() {
+      const d = await api("/api/analytics");
+      const s = d.stats;
+      const grades = Object.entries(d.quality_grades || {}).map(([g, n]) => `${g}: ${n}`).join(" · ") || "No evals yet";
+      const toolRows = (d.tool_breakdown || []).map((t) => `<tr><td><code>${escapeHtml(t.tool_name)}</code></td><td>${t.runs}</td><td>${t.ok_count}/${t.runs}</td><td>${t.avg_ms} ms</td></tr>`).join("");
+      const provRows = (d.provider_breakdown || []).map((p) => `<tr><td><code>${escapeHtml(p.provider)}</code></td><td>${p.replies}</td><td>${p.avg_latency_ms} ms</td><td>${p.tokens}</td><td>$${Number(p.cost_usd).toFixed(5)}</td></tr>`).join("");
+      $("analyticsBody").innerHTML = `
+        <div class="kpi-grid">
+          <div class="kpi-card"><div class="kpi-val">${Math.round((s.avg_quality_score || 0) * 100)}%</div><div class="kpi-lbl">Avg Quality Score</div></div>
+          <div class="kpi-card"><div class="kpi-val">${s.tool_runs || 0}</div><div class="kpi-lbl">Agent Tool Runs</div></div>
+          <div class="kpi-card"><div class="kpi-val">${s.memories || 0}</div><div class="kpi-lbl">Saved Memories</div></div>
+          <div class="kpi-card"><div class="kpi-val">${s.feedback_up || 0}/${(s.feedback_up || 0) + (s.feedback_down || 0)}</div><div class="kpi-lbl">Positive Feedback</div></div>
+        </div>
+        <div class="section-sub">Quality Grades: ${escapeHtml(grades)}</div>
+        <div class="section-sub">Agent Tool Usage</div>
+        <table class="mini-table"><thead><tr><th>Tool</th><th>Runs</th><th>OK</th><th>Avg Latency</th></tr></thead><tbody>${toolRows || '<tr><td colspan="4" style="color:var(--muted)">No tool runs yet.</td></tr>'}</tbody></table>
+        <div class="section-sub">Provider Telemetry</div>
+        <table class="mini-table"><thead><tr><th>Provider</th><th>Replies</th><th>Avg Latency</th><th>Tokens</th><th>Cost</th></tr></thead><tbody>${provRows || '<tr><td colspan="5" style="color:var(--muted)">No replies yet.</td></tr>'}</tbody></table>
+      `;
+    }
+
+    // Slash '/' prompt autocomplete
+    $("promptInput").addEventListener("input", () => {
+      const val = $("promptInput").value;
+      const popup = $("slashPopup");
+      if (val.startsWith("/") && !val.includes(" ") && cachedPrompts.length) {
+        const q = val.slice(1).toLowerCase();
+        const matches = cachedPrompts.filter((p) => p.slug.includes(q) || p.title.toLowerCase().includes(q));
+        if (matches.length) {
+          popup.innerHTML = matches.map((p) => `<button class="slash-item" data-sp="${p.slug}"><strong>${escapeHtml(p.title)}</strong><span>/${escapeHtml(p.slug)}</span></button>`).join("");
+          popup.classList.remove("hidden");
+          popup.querySelectorAll("[data-sp]").forEach((b) => {
+            b.addEventListener("click", () => {
+              const prm = cachedPrompts.find((x) => x.slug === b.dataset.sp);
+              if (prm) $("promptInput").value = prm.template;
+              popup.classList.add("hidden");
+              $("promptInput").focus();
+            });
+          });
+          return;
+        }
+      }
+      popup.classList.add("hidden");
+    });
+
+    $("memoryModalBtn").addEventListener("click", async () => { await refreshMemories(); $("memoryModal").classList.remove("hidden"); });
+    $("addMemBtn").addEventListener("click", async () => {
+      const content = $("newMemInput").value.trim();
+      if (!content) return;
+      await api("/api/memories", { method: "POST", body: JSON.stringify({ content, category: $("newMemCat").value, pinned: true }) });
+      $("newMemInput").value = "";
+      await refreshMemories();
+      showToast("Memory saved.");
+    });
+    $("promptsModalBtn").addEventListener("click", async () => { await refreshPrompts(); $("promptsModal").classList.remove("hidden"); });
+    $("addPrmBtn").addEventListener("click", async () => {
+      const title = $("newPrmTitle").value.trim();
+      const template = $("newPrmBody").value.trim();
+      if (!title || !template) return showToast("Title and template required.");
+      await api("/api/prompts", { method: "POST", body: JSON.stringify({ title, category: $("newPrmCat").value || "Custom", template }) });
+      $("newPrmTitle").value = ""; $("newPrmCat").value = ""; $("newPrmBody").value = "";
+      await refreshPrompts();
+      showToast("Prompt template saved.");
+    });
+    $("analyticsModalBtn").addEventListener("click", async () => { await refreshAnalytics(); $("analyticsModal").classList.remove("hidden"); });
+    $("refreshAnalyticsBtn").addEventListener("click", refreshAnalytics);
+
+    refreshPrompts();
+
     $("saveSettingsBtn").addEventListener("click", async () => {
       await api("/api/settings/keys", {
         method: "POST",

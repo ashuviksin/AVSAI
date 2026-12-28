@@ -1,3 +1,3 @@
-"""AVSAI — Full-Stack AI Assistant Workspace backend package."""
+"""AVSAI v2.0 — Modular AI Operating System & Assistant Workspace."""
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
